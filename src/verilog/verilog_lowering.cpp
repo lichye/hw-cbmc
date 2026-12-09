@@ -544,10 +544,17 @@ exprt to_bitvector(const exprt &src)
     // Concatenation puts the most significant first.
     bool element_zero_first = verilog_array_element_zero_is_msb(array_type);
 
+    // The element indices have the index type of the Verilog array, which
+    // is the type of non-constant indices and of the positions of array
+    // updates. An index of type integer would make the simplification of
+    // (a WITH [i:=v])[j] compare an integer-typed cast of i with j, which
+    // the bit-level flattening cannot convert.
+    const typet index_type = verilog_array_position_type(array_type);
+
     // An array constructor: use its operands, rather than index
     // expressions on the constructor, which would replicate the entire
     // constructor once per element.
-    auto element = [&src](std::size_t index) -> exprt
+    auto element = [&src, &index_type](std::size_t index) -> exprt
     {
       if(src.id() == ID_array)
       {
@@ -557,7 +564,7 @@ exprt to_bitvector(const exprt &src)
         return src.operands()[index];
       }
       else
-        return index_exprt{src, from_integer(index, integer_typet{})};
+        return index_exprt{src, from_integer(index, index_type)};
     };
 
     if(element_zero_first)

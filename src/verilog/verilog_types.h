@@ -272,6 +272,11 @@ inline verilog_array_typet &to_verilog_array_type(typet &type)
   return static_cast<verilog_array_typet &>(type);
 }
 
+/// The type of the element positions 0 .. size-1 of \p array_type:
+/// the index type of a Verilog array when it can represent all of them,
+/// and integer otherwise.
+typet verilog_array_position_type(const array_typet &);
+
 class module_typet:public typet
 {
 public:

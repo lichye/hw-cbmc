@@ -1588,13 +1588,16 @@ extract_bits(const exprt &value, const mp_integer &offset, std::size_t width)
     // the most significant; otherwise, the least significant
     bool element_zero_first = verilog_array_element_zero_is_msb(array_type);
 
+    // the index type of the Verilog array, as in to_bitvector
+    const typet index_type = verilog_array_position_type(array_type);
+
     for(std::size_t i = 0; i < size; i++)
     {
       auto index = element_zero_first ? i : size - 1 - i;
       exprt part =
         value.id() == ID_array
           ? value.operands()[index]
-          : exprt{index_exprt{value, from_integer(index, integer_typet{})}};
+          : exprt{index_exprt{value, from_integer(index, index_type)}};
       add_part(std::move(part), array_type.element_type());
     }
   }

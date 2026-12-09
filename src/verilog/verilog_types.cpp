@@ -69,6 +69,22 @@ typet verilog_array_typet::index_type() const
     numeric_cast_v<std::size_t>(address_bits((size_int() + offset())))};
 }
 
+typet verilog_array_position_type(const array_typet &array_type)
+{
+  if(array_type.find(ID_offset).is_nil())
+    return integer_typet{};
+
+  auto &verilog_array_type = to_verilog_array_type(array_type);
+  auto size = verilog_array_type.size_int();
+
+  // index_type() is sized for size + offset, which cannot represent
+  // all positions 0 .. size-1 when the offset is negative
+  if(address_bits(size + verilog_array_type.offset()) < address_bits(size))
+    return integer_typet{};
+
+  return verilog_array_type.index_type();
+}
+
 constant_exprt verilog_unsignedbv_typet::all_x_expr() const
 {
   return constant_exprt{std::string(get_width(), 'x'), *this};
