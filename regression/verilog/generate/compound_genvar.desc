@@ -1,0 +1,6 @@
+CORE
+compound_genvar.sv
+--bound 0
+^\[main\.p\] .*: PROVED up to bound 0$
+^EXIT=0$
+^SIGNAL=0$
