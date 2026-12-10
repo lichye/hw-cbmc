@@ -1,0 +1,6 @@
+CORE
+port_bit_select_netlist1.sv
+--aig --bound 2
+^\[main\.p\] .*: PROVED up to bound 2$
+^EXIT=0$
+^SIGNAL=0$
