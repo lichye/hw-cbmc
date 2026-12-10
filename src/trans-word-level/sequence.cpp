@@ -392,10 +392,7 @@ sequence_matchest instantiate_sequence_rec(
         for(auto &match_lhs : matches_lhs)
         {
           if(match_lhs.is_pending())
-          {
-            has_pending = true;
             continue;
-          }
 
           // The end_time of the lhs match must be no later than the
           // end_time of the rhs match.
@@ -410,8 +407,6 @@ sequence_matchest instantiate_sequence_rec(
       }
     }
 
-    // If either operand has a pending match, 'within' might
-    // still match beyond the bound.
     if(has_pending)
     {
       auto no_concrete = concrete_match_conditions.empty()
