@@ -1086,7 +1086,8 @@ void convert_trans_to_netlistt::add_equality_rec(
     PRECONDITION(lhs_to == lhs_from);
 
     mp_integer i;
-    if(to_integer_non_constant(to_extractbit_expr(lhs).index(), i))
+    const auto &index_expr = to_extractbit_expr(lhs).index();
+    if(to_integer_non_constant(simplify_expr(index_expr, ns), i))
       PRECONDITION(false);
 
     lhs_from = lhs_from + i.to_ulong();
@@ -1097,7 +1098,8 @@ void convert_trans_to_netlistt::add_equality_rec(
   {
     mp_integer index;
 
-    if(to_integer_non_constant(to_extractbits_expr(lhs).index(), index))
+    const auto &index_expr = to_extractbits_expr(lhs).index();
+    if(to_integer_non_constant(simplify_expr(index_expr, ns), index))
       throw std::string("failed to convert extractbits index");
 
     boolbv_widtht boolbv_width(ns);
