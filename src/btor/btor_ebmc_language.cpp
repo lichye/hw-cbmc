@@ -29,6 +29,7 @@ Author: Daniel Kroening, kroening@kroening.com
 
 #include <fstream>
 #include <iostream>
+#include <map>
 
 /// Convert a BTOR2 sort ID to a CBMC type
 static typet sort_to_type(std::size_t sort_id, const btor2_modelt &model)
@@ -563,6 +564,9 @@ static transition_systemt build_transition_system(const btor2_modelt &model)
   exprt::operandst invar_exprs;
   exprt::operandst init_exprs;
   exprt::operandst trans_exprs;
+  // a further 'next' of a state only has to agree with the first one
+  std::map<irep_idt, exprt> first_next;
+  exprt::operandst next_agreements;
 
   for(auto &[id, node] : model.nodes)
   {
@@ -582,12 +586,18 @@ static transition_systemt build_transition_system(const btor2_modelt &model)
         throw ebmc_errort{} << "BTOR2: first argument of 'next' must be a "
                                "state variable (node "
                             << id << ")";
-      next_symbol_exprt next_state{to_symbol_expr(state_expr)};
-      trans_exprs.push_back(equal_exprt{next_state, next_value});
+      const auto [first, inserted] =
+        first_next.emplace(to_symbol_expr(state_expr).identifier(), next_value);
+      if(inserted)
+        trans_exprs.push_back(equal_exprt{
+          next_symbol_exprt{to_symbol_expr(state_expr)}, next_value});
+      else
+        next_agreements.push_back(equal_exprt{first->second, next_value});
     }
   }
 
-  // Constraints become invariants
+  // BTOR2: constraints hold up to the bad state, not after it
+  exprt::operandst constraints;
   for(auto constraint_id : model.constraints)
   {
     auto &node = model.nodes.at(constraint_id);
@@ -598,8 +608,50 @@ static transition_systemt build_transition_system(const btor2_modelt &model)
       constraint_expr = notequal_exprt{
         constraint_expr, from_integer(0, constraint_expr.type())};
     }
-    invar_exprs.push_back(constraint_expr);
+    constraints.push_back(constraint_expr);
   }
+  exprt held_before = true_exprt{}, held = true_exprt{};
+  if(!constraints.empty() || !next_agreements.empty())
+  {
+    auxiliary_symbolt ok{"btor2::constraints_held", bool_typet{}, mode};
+    ok.base_name = "constraints_held";
+    ok.module = module_id;
+    const bool clash = result.symbol_table.add(ok);
+    CHECK_RETURN(!clash);
+    const symbol_exprt ok_expr = ok.symbol_expr();
+    init_exprs.push_back(ok_expr);
+    exprt::operandst next_ok{ok_expr};
+    next_ok.insert(next_ok.end(), constraints.begin(), constraints.end());
+    next_ok.insert(
+      next_ok.end(), next_agreements.begin(), next_agreements.end());
+    trans_exprs.push_back(
+      equal_exprt{next_symbol_exprt{ok_expr}, conjunction(next_ok)});
+    held_before = ok_expr;
+    held = ok_expr;
+    if(!constraints.empty())
+    {
+      // a wire, so that a property carries one symbol, not every constraint
+      symbolt now{"btor2::constraints_hold_now", bool_typet{}, mode};
+      now.base_name = "constraints_hold_now";
+      now.module = module_id;
+      now.is_auxiliary = true;
+      const bool now_clash = result.symbol_table.add(now);
+      CHECK_RETURN(!now_clash);
+      held = now.symbol_expr();
+      invar_exprs.push_back(
+        equal_exprt{held, and_exprt{ok_expr, conjunction(constraints)}});
+    }
+  }
+  const auto guarded = [](exprt e, const exprt &guard) {
+    return guard.is_true() ? e : and_exprt{std::move(e), guard};
+  };
+  // a path that violates the constraints is no liveness counterexample
+  const auto unless_violated = [&held_before](exprt e)
+  {
+    return held_before.is_true()
+             ? e
+             : or_exprt{std::move(e), not_exprt{held_before}};
+  };
 
   // Bad state properties: G(!bad)
   for(auto bad_id : model.bad_properties)
@@ -619,7 +671,7 @@ static transition_systemt build_transition_system(const btor2_modelt &model)
     prop_symbol.pretty_name = name;
     prop_symbol.module = module_id;
     prop_symbol.is_property = true;
-    prop_symbol.value = G_exprt{not_exprt{bad_expr}};
+    prop_symbol.value = G_exprt{not_exprt{guarded(bad_expr, held)}};
 
     result.symbol_table.add(prop_symbol);
   }
@@ -642,7 +694,7 @@ static transition_systemt build_transition_system(const btor2_modelt &model)
     prop_symbol.pretty_name = name;
     prop_symbol.module = module_id;
     prop_symbol.is_property = true;
-    prop_symbol.value = G_exprt{F_exprt{fair_expr}};
+    prop_symbol.value = G_exprt{F_exprt{unless_violated(fair_expr)}};
 
     result.symbol_table.add(prop_symbol);
   }
@@ -669,7 +721,8 @@ static transition_systemt build_transition_system(const btor2_modelt &model)
     prop_symbol.pretty_name = name;
     prop_symbol.module = module_id;
     prop_symbol.is_property = true;
-    prop_symbol.value = G_exprt{F_exprt{conjunction(conjuncts)}};
+    prop_symbol.value =
+      G_exprt{F_exprt{unless_violated(conjunction(conjuncts))}};
 
     result.symbol_table.add(prop_symbol);
   }
