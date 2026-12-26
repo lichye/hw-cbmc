@@ -1,0 +1,10 @@
+CORE
+zero-extend1.sv
+
+^-1 \+ 16'd0 =   255$
+^-128 \+ 16'd0 =   128$
+^5 \+ 16'd0 =     5$
+^EXIT=0$
+^SIGNAL=0$
+--
+^warning: ignoring
