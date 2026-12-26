@@ -1,0 +1,9 @@
+CORE
+bit_count_arguments1.sv
+--smt2 --bound 0
+^\(check-sat\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+^warning: ignoring
+^Invariant check failed

@@ -444,6 +444,9 @@ exprt verilog_transition_relationt::lower_system_functions(exprt expr)
         auto known_ones = bitand_exprt{aval(op), bitnot_exprt{bval(op)}};
         return popcount_exprt{known_ones, result_type};
       }
+      else if(op.type().id() == ID_bool)
+        return popcount_exprt{
+          typecast_exprt{op, unsignedbv_typet{1}}, result_type};
       else
         return popcount_exprt{op, result_type};
     }
@@ -465,7 +468,9 @@ exprt verilog_transition_relationt::lower_system_functions(exprt expr)
         call.arguments().size() >= 2,
         "$countbits must have at least two arguments");
       auto result_type = verilog_lowering(call.type());
-      auto &value = call.arguments()[0];
+      auto value = call.arguments()[0];
+      if(value.type().id() == ID_bool)
+        value = typecast_exprt{std::move(value), unsignedbv_typet{1}};
       exprt::operandst controls{
         call.arguments().begin() + 1, call.arguments().end()};
       return aval_bval_countbits(value, controls, result_type);
