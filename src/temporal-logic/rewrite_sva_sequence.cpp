@@ -17,6 +17,28 @@ Author: Daniel Kroening, dkr@amazon.com
 
 #include <optional>
 
+/// The given cycle delay, without the delays of fewer than n cycles, and with
+/// the remaining ones shortened by n cycles. Empty if there are none.
+static std::optional<sva_cycle_delay_exprt>
+reduce_delay(sva_cycle_delay_exprt expr, const mp_integer &n)
+{
+  auto from = numeric_cast_v<mp_integer>(expr.from());
+  auto &type = expr.from().type();
+
+  if(expr.is_range() && !expr.is_unbounded())
+  {
+    auto to = numeric_cast_v<mp_integer>(expr.to());
+    if(to < n)
+      return {};
+    expr.to() = from_integer(to - n, type);
+  }
+  else if(!expr.is_range() && from < n)
+    return {};
+
+  expr.from() = from_integer(std::max(from - n, mp_integer{0}), type);
+  return expr;
+}
+
 /// 1800-2017 F.4.3
 /// Returns true iff the given SVA sequence admits an empty match.
 bool admits_empty(const exprt &expr)
@@ -30,17 +52,12 @@ bool admits_empty(const exprt &expr)
   {
     auto &cycle_delay = to_sva_cycle_delay_expr(expr);
 
-    if(cycle_delay.from() == 0 && !cycle_delay.is_range())
-    {
-      // admits_empty((r1 ##0 r2)) = 0
-      return false;
-    }
-    else
-    {
-      // admits_empty((r1 ##1 r2)) = admits_empty(r1) && admits_empty(r2)
-      return cycle_delay.lhs().is_not_nil() &&
-             admits_empty(cycle_delay.lhs()) && admits_empty(cycle_delay.rhs());
-    }
+    // admits_empty((r1 ##1 r2)) = admits_empty(r1) && admits_empty(r2),
+    // and no other delay admits an empty match
+    return reduce_delay(cycle_delay, 1).has_value() &&
+           numeric_cast_v<mp_integer>(cycle_delay.from()) <= 1 &&
+           cycle_delay.lhs().is_not_nil() && admits_empty(cycle_delay.lhs()) &&
+           admits_empty(cycle_delay.rhs());
   }
   else if(expr.id() == ID_sva_cycle_delay_star)
   {
@@ -72,9 +89,7 @@ bool admits_empty(const exprt &expr)
   else if(expr.id() == ID_sva_sequence_first_match)
   {
     // admits_empty(first_match(r)) = admits_empty(r)
-    auto &first_match_expr = to_sva_sequence_first_match_expr(expr);
-    return admits_empty(first_match_expr.lhs()) &&
-           admits_empty(first_match_expr.rhs());
+    return admits_empty(to_sva_sequence_first_match_expr(expr).sequence());
   }
   else if(expr.id() == ID_sva_and)
   {
@@ -140,44 +155,6 @@ bool admits_empty(const exprt &expr)
   }
 }
 
-/// Computes the delay of (empty ##n seq), which is (##(n-1) seq) for n > 0,
-/// for the delay n of the given cycle delay, which may be a singleton, a
-/// range, or unbounded.  For a range ##[m:n], this is the union over the
-/// delays in the range, i.e., ##[max(m,1)-1:n-1].
-/// Returns the new 'from' and 'to', where 'to' is nil for a singleton.
-/// Returns {} if there is no match, i.e., for ##0.
-static std::optional<std::pair<constant_exprt, exprt>>
-shift_delay(const sva_cycle_delay_exprt &cycle_delay)
-{
-  auto from = numeric_cast_v<mp_integer>(cycle_delay.from());
-  DATA_INVARIANT(from >= 0, "delay must not be negative");
-
-  if(!cycle_delay.is_range())
-  {
-    if(from == 0)
-      return {};
-
-    return std::pair<constant_exprt, exprt>{
-      from_integer(from - 1, cycle_delay.from().type()), nil_exprt{}};
-  }
-
-  auto new_from = from_integer(
-    from == 0 ? mp_integer{0} : from - 1, cycle_delay.from().type());
-
-  if(cycle_delay.is_unbounded())
-    return std::pair<constant_exprt, exprt>{
-      new_from, cycle_delay.operands()[2]};
-
-  auto to = numeric_cast_v<mp_integer>(cycle_delay.to());
-  DATA_INVARIANT(to >= from, "##[a:b] must have a<=b");
-
-  if(to == 0)
-    return {};
-
-  return std::pair<constant_exprt, exprt>{
-    new_from, from_integer(to - 1, cycle_delay.to().type())};
-}
-
 exprt rewrite_sva_sequence(exprt expr)
 {
   PRECONDITION(expr.type().id() == ID_verilog_sva_sequence);
@@ -203,53 +180,49 @@ exprt rewrite_sva_sequence(exprt expr)
 
     cycle_delay_expr.rhs() = rewrite_sva_sequence(cycle_delay_expr.rhs());
 
-    // consider empty match cases
-    if(!lhs_admits_empty && !rhs_admits_empty)
-      return cycle_delay_expr;
-
-    // 1800-2017 16.9.2: for a delay of n > 0 cycles, an empty match on one
-    // side turns ##n into ##(n-1), and ##0 does not result in a match.
-    // For a range, this applies to each delay in the range.
-    auto shifted_opt = shift_delay(cycle_delay_expr);
-
-    if(!shifted_opt.has_value())
-      return cycle_delay_expr; // ##0
-
-    auto &[shifted_from, shifted_to] = shifted_opt.value();
-
-    // The union of the match without empty matches and the alternatives
-    // for the empty matches of the operands.
+    // Consider the empty matches. The operands above now denote the
+    // matches that are not empty.
     exprt result = cycle_delay_expr;
+    const sva_boolean_exprt true_sequence{true_exprt{}, expr.type()};
 
+    auto add_case = [&](const mp_integer &n, exprt lhs, exprt rhs)
+    {
+      if(auto reduced = reduce_delay(cycle_delay_expr, n))
+      {
+        reduced->lhs() = std::move(lhs);
+        reduced->rhs() = std::move(rhs);
+        result =
+          sva_or_exprt{std::move(*reduced), std::move(result), expr.type()};
+      }
+    };
+
+    // (empty ##n seq), where n is greater than 0, is equivalent to
+    // (##(n-1) seq).
     if(lhs_admits_empty)
-    {
-      // (empty ##n seq) is (##(n-1) seq)
-      auto empty_match_case = sva_cycle_delay_exprt{
-        nil_exprt{}, shifted_from, shifted_to, cycle_delay_expr.rhs()};
-      result = sva_or_exprt{empty_match_case, result, expr.type()};
-    }
+      add_case(1, nil_exprt{}, cycle_delay_expr.rhs());
 
+    // (seq ##n empty), where n is greater than 0, is equivalent to
+    // (seq ##(n-1) `true).
     if(rhs_admits_empty)
-    {
-      // (seq ##n empty) is (seq ##(n-1) `true)
-      auto empty_match_case = sva_cycle_delay_exprt{
-        cycle_delay_expr.lhs(),
-        shifted_from,
-        shifted_to,
-        sva_boolean_exprt{true_exprt{}, expr.type()}};
-      result = sva_or_exprt{empty_match_case, result, expr.type()};
-    }
+      add_case(1, cycle_delay_expr.lhs(), true_sequence);
+
+    // (empty ##n empty), where n is greater than 1, is hence equivalent to
+    // (##(n-2) `true).
+    if(lhs_admits_empty && rhs_admits_empty)
+      add_case(2, nil_exprt{}, true_sequence);
 
     return result;
   }
   else if(expr.id() == ID_sva_sequence_repetition_star)
   {
     auto &repetition_expr = to_sva_sequence_repetition_star_expr(expr);
+    bool op_admits_empty = admits_empty(repetition_expr.op());
     repetition_expr.op() = rewrite_sva_sequence(repetition_expr.op());
 
     if(repetition_expr.is_empty_match())
     {
-      // Empty match. Leave as is. Now denotes "no match".
+      // There is no other match.
+      return sva_boolean_exprt{false_exprt{}, expr.type()};
     }
     else if(!repetition_expr.repetitions_given())
     {
@@ -259,10 +232,20 @@ exprt rewrite_sva_sequence(exprt expr)
         from_integer(1, integer_typet{}),
         infinity_exprt{integer_typet{}}};
     }
-    else if(repetition_expr.is_range() && repetition_expr.from() == 0)
+    else if(
+      repetition_expr.is_range() &&
+      (repetition_expr.from() == 0 || op_admits_empty))
     {
       // f [*0:x] g ---> f [*1:x] g
       repetition_expr.from() = from_integer(1, repetition_expr.from().type());
+    }
+    else if(op_admits_empty)
+    {
+      // Up to n-1 of the n matches of the operand may be empty.
+      repetition_expr = sva_sequence_repetition_star_exprt{
+        repetition_expr.op(),
+        from_integer(1, repetition_expr.repetitions().type()),
+        repetition_expr.repetitions()};
     }
 
     return repetition_expr;
@@ -279,13 +262,32 @@ exprt rewrite_sva_sequence(exprt expr)
     expr.id() == ID_sva_sequence_within)
   {
     // All operands are sequences
+    auto &binary_expr = to_binary_expr(expr);
+    bool lhs_admits_empty = admits_empty(binary_expr.lhs());
+    bool rhs_admits_empty = admits_empty(binary_expr.rhs());
+
     for(auto &op : expr.operands())
       op = rewrite_sva_sequence(op);
-    return expr;
+
+    // (empty within seq) is equivalent to seq
+    if(expr.id() == ID_sva_sequence_within && lhs_admits_empty)
+      return binary_expr.rhs();
+
+    // (empty and seq) and (seq and empty) are equivalent to seq
+    exprt result = expr;
+    if(expr.id() == ID_sva_and && lhs_admits_empty)
+      result = sva_or_exprt{binary_expr.rhs(), result, expr.type()};
+    if(expr.id() == ID_sva_and && rhs_admits_empty)
+      result = sva_or_exprt{binary_expr.lhs(), result, expr.type()};
+
+    return result;
   }
   else if(expr.id() == ID_sva_sequence_first_match)
   {
     auto &first_match = to_sva_sequence_first_match_expr(expr);
+    // An empty match is the first one, and there are no others.
+    if(admits_empty(first_match.sequence()))
+      return sva_boolean_exprt{false_exprt{}, expr.type()};
     first_match.sequence() = rewrite_sva_sequence(first_match.sequence());
     return first_match;
   }

@@ -16,6 +16,7 @@ Author: Daniel Kroening, dkr@amazon.com
 #include <verilog/sva_expr.h>
 
 #include "ltl.h"
+#include "rewrite_sva_sequence.h"
 #include "temporal_expr.h"
 #include "temporal_logic.h"
 
@@ -364,6 +365,10 @@ ltl_sva_to_stringt::rec(const exprt &expr, modet mode)
 
     if(delay.lhs().is_nil())
     {
+      // ##0 rhs is `true ##0 rhs, which does not match if rhs is empty
+      if(delay.from() == 0 && admits_empty(delay.rhs()))
+        throw ltl_sva_to_string_unsupportedt{expr};
+
       auto new_expr = unary_exprt{expr.id(), delay.rhs()};
 
       if(delay.is_range()) // ##[from:to] rhs
@@ -492,11 +497,7 @@ ltl_sva_to_stringt::rec(const exprt &expr, modet mode)
         mode);
     }
     else
-    {
-      auto new_expr =
-        unary_exprt{ID_sva_cycle_delay_star, cycle_delay_expr.rhs()};
-      return prefix("1[*] ; ", new_expr, mode);
-    }
+      return rec(cycle_delay_expr.lower(), mode);
   }
   else if(expr.id() == ID_sva_cycle_delay_plus) // ##[+] something
   {

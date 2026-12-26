@@ -580,5 +580,9 @@ sequence_matchest instantiate_sequence(
   const mp_integer &no_timeframes)
 {
   auto rewritten = rewrite_sva_sequence(expr);
-  return instantiate_sequence_rec(rewritten, t, no_timeframes);
+  auto matches = instantiate_sequence_rec(rewritten, t, no_timeframes);
+  // the rewriting has removed the empty match
+  if(admits_empty(expr))
+    matches.push_back(sequence_matcht::empty_match(t));
+  return matches;
 }
