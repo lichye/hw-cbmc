@@ -641,12 +641,11 @@ void convert_trans_to_netlistt::finalize_lhs(lhs_mapt::iterator root)
 
     if(lhs.in_progress) // cycle found?
     {
-      // The bit is read while it is being converted. The read yields an
-      // unconstrained value rather than the placeholder.
+      // The bit is read while it is being converted. The read yields a new
+      // variable, which is constrained to equal the definition below.
       if(lhs.var->is_latch())
       {
-        // The next-state value of a latch, which is constrained to
-        // equal its definition below.
+        // The next-state value of a latch.
         if(lhs.bit->next.is_constant())
           lhs.bit->next = dest.new_var_node();
       }
@@ -753,7 +752,16 @@ void convert_trans_to_netlistt::finalize_lhs(lhs_mapt::iterator root)
           lhs.bit->next = lhs.l;
         }
         else
+        {
+          // Likewise for the value of a wire.
+          if(!lhs.bit->current.is_constant())
+          {
+            invar_constraints.push_back(
+              aig_prop.lequal(lhs.bit->current, lhs.l));
+          }
+
           lhs.bit->current = lhs.l;
+        }
 
         lhs.converted = true;
         lhs.in_progress = false;
