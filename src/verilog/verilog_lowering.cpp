@@ -2369,6 +2369,20 @@ exprt verilog_lowering(exprt expr)
     what = coerce_to_type(what, element_type);
     return expr;
   }
+  else if(expr.id() == ID_onehot || expr.id() == ID_onehot0)
+  {
+    auto &op = expr.operands().front();
+    if(op.type().id() == ID_bool)
+      op = typecast_exprt{op, unsignedbv_typet{1}};
+    else if(is_aval_bval(op))
+    {
+      // x and z do not count as ones (1800-2017 20.9)
+      op = typecast_exprt{
+        bitand_exprt{aval(op), bitnot_exprt{bval(op)}},
+        unsignedbv_typet{aval_bval_width(op.type())}};
+    }
+    return expr;
+  }
   else if(expr.id() == ID_extractbit || expr.id() == ID_extractbits)
   {
     // The source must be a vector.
