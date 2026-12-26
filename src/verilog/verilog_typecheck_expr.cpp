@@ -2105,6 +2105,7 @@ exprt verilog_typecheck_exprt::convert_system_function(function_call_exprt expr)
     }
 
     exprt &argument=arguments.front();
+    decay_to_vector(argument);
 
     if(
       argument.type().id() == ID_signedbv ||
@@ -2149,6 +2150,7 @@ exprt verilog_typecheck_exprt::convert_system_function(function_call_exprt expr)
     }
 
     exprt &argument=arguments.front();
+    decay_to_vector(argument);
 
     if(
       argument.type().id() == ID_unsignedbv ||
@@ -3704,6 +3706,15 @@ typet verilog_typecheck_exprt::enum_decay(const typet &type)
     return type;
 }
 
+/// The type of a packed array, struct or union when it is used as a vector,
+/// 1800-2017 7.2.1, 7.3.1 and 7.4.1.
+static typet packed_vector_type(const typet &type, const mp_integer &width)
+{
+  return bitvector_typet{
+    is_packed_signed(type) ? ID_signedbv : ID_unsignedbv,
+    numeric_cast_v<std::size_t>(width)};
+}
+
 /*******************************************************************\
 
 Function: verilog_typecheck_exprt::array_decay
@@ -3725,8 +3736,7 @@ void verilog_typecheck_exprt::array_decay(exprt &expr) const
     type.id() == ID_array &&
     type.get(ID_C_verilog_type) == ID_verilog_packed_array)
   {
-    auto new_type =
-      unsignedbv_typet{numeric_cast_v<std::size_t>(get_width(type))};
+    auto new_type = packed_vector_type(type, get_width(type));
     // The synthesis stage turns these typecasts into a concatenation
     // of index expressions.
     expr = typecast_exprt{expr, new_type};
@@ -3775,8 +3785,7 @@ void verilog_typecheck_exprt::union_decay(exprt &expr) const
   auto &type = expr.type();
   if(type.id() == ID_union)
   {
-    auto new_type =
-      unsignedbv_typet{numeric_cast_v<std::size_t>(get_width(type))};
+    auto new_type = packed_vector_type(type, get_width(type));
     // The synthesis stage turns these typecasts into a member
     // expression.
     expr = typecast_exprt{expr, new_type};
@@ -3803,8 +3812,7 @@ void verilog_typecheck_exprt::struct_decay(exprt &expr) const
   auto &type = expr.type();
   if(type.id() == ID_struct && type.get_bool(ID_packed))
   {
-    auto new_type =
-      unsignedbv_typet{numeric_cast_v<std::size_t>(get_width(type))};
+    auto new_type = packed_vector_type(type, get_width(type));
     expr = typecast_exprt{expr, new_type};
   }
 }

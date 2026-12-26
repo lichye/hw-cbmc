@@ -1200,4 +1200,21 @@ std::optional<mp_integer> verilog_numeric_cast(const constant_exprt &);
 /// as given.
 typet two_valued_vector_type(typet);
 
+/// Mark a packed array, struct or union as signed when used as a vector
+/// (1800-2017 7.2.1, 7.3.1, 7.4.1).
+inline void set_packed_signed(typet &type)
+{
+  type.set("#verilog_packed_signed", true);
+}
+
+inline bool is_packed_signed(const typet &type)
+{
+  return type.get_bool("#verilog_packed_signed");
+}
+
+inline void clear_packed_signed(typet &type)
+{
+  type.remove("#verilog_packed_signed");
+}
+
 #endif
