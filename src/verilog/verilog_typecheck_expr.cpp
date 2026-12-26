@@ -37,6 +37,19 @@ Author: Daniel Kroening, kroening@kroening.com
 #include <cstdlib>
 #include <functional>
 
+/// Record the bitwise operator (~ & | ^ ~^) that a Boolean operator on scalars
+/// was written as. Its operands, unlike those of a logical operator, are
+/// context-determined (1800-2017 Table 11-21).
+static void set_scalar_bitwise(exprt &expr, const irep_idt &bitwise_id)
+{
+  expr.set("#verilog_scalar_bitwise", bitwise_id);
+}
+
+static const irep_idt &scalar_bitwise(const exprt &expr)
+{
+  return expr.get("#verilog_scalar_bitwise");
+}
+
 /*******************************************************************\
 
 Function: verilog_typecheck_exprt::hierarchical_identifier
@@ -1070,6 +1083,11 @@ void verilog_typecheck_exprt::downwards_type_propagation(
     return;
   }
 
+  // A bitwise operator on scalars is Boolean only in a one-bit context.
+  // Extend its operands, not its result.
+  if(!scalar_bitwise(expr).empty())
+    expr.id(scalar_bitwise(expr));
+
   // expressions with context-determined width, following
   // 1800-2017 Table 11-21
   if(
@@ -1207,8 +1225,9 @@ void verilog_typecheck_exprt::require_vector(exprt &expr)
 
   if(expr.type().id() == ID_bool)
   {
-    // A scalar, which is a special case of a vector. Cast to unsignedbv{1}.
-    expr = typecast_exprt{std::move(expr), unsignedbv_typet{1}};
+    // A scalar, which is a special case of a vector. Convert to unsignedbv{1}.
+    // The operands of a bitwise operator must remain context-determined.
+    downwards_type_propagation(expr, unsignedbv_typet{1});
   }
   else if(expr.type().id() == ID_verilog_integer)
   {
@@ -4159,7 +4178,7 @@ exprt verilog_typecheck_exprt::convert_unary_expr(unary_exprt expr)
   else if(expr.id() == ID_bitnot)
   {
     convert_expr(expr.op());
-    enum_decay(expr.op());
+    decay_to_vector(expr.op());
     expr.type() = expr.op().type();
 
     // Boolean, or a single four-valued bit? On a single bit, bit-wise
@@ -4170,6 +4189,7 @@ exprt verilog_typecheck_exprt::convert_unary_expr(unary_exprt expr)
        to_verilog_unsignedbv_type(expr.type()).width() == 1 &&
        expr.type().get(ID_C_offset).empty()))
     {
+      set_scalar_bitwise(expr, ID_bitnot);
       expr.id(ID_not);
     }
   }
@@ -4981,6 +5001,8 @@ exprt verilog_typecheck_exprt::convert_binary_expr(binary_exprt expr)
     // Boolean?
     if(expr.type().id() == ID_bool)
     {
+      set_scalar_bitwise(expr, expr.id());
+
       if(expr.id() == ID_bitand)
         expr.id(ID_and);
       else if(expr.id() == ID_bitor)
