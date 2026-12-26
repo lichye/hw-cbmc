@@ -3503,15 +3503,27 @@ void verilog_rtl_buildert::build_incdec(
     statement.id() == ID_preincrement || statement.id() == ID_postincrement;
 
   // Per 1800-2017 11.4.2, the increment and decrement operators
-  // behave as blocking assignments.
-  auto one = verilog_from_integer(1, op.type());
+  // behave as blocking assignments. A scalar counts as a one-bit vector
+  // (1800-2017 6.9), and wraps around in one bit. A packed aggregate is a
+  // vector as well (1800-2017 7.2.1, 7.4.1).
+  const auto &op_id = op.type().id();
+  const typet arithmetic_type =
+    op_id == ID_bool || op_id == ID_struct || op_id == ID_union ||
+        op_id == ID_array
+      ? typet{unsignedbv_typet{
+          numeric_cast_v<std::size_t>(verilog_bits(op.type()))}}
+      : op.type();
+  const auto operand = typecast_exprt::conditional_cast(op, arithmetic_type);
+  const auto one = verilog_from_integer(1, arithmetic_type);
 
   exprt rhs;
 
   if(increment)
-    rhs = plus_exprt{op, one};
+    rhs = plus_exprt{operand, one};
   else
-    rhs = minus_exprt{op, one};
+    rhs = minus_exprt{operand, one};
+
+  rhs = typecast_exprt::conditional_cast(std::move(rhs), op.type());
 
   verilog_blocking_assignt assignment{op, std::move(rhs)};
   assignment.add_source_location() = statement.source_location();
