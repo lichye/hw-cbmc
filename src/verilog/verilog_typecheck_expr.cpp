@@ -50,6 +50,19 @@ static const irep_idt &scalar_bitwise(const exprt &expr)
   return expr.get("#verilog_scalar_bitwise");
 }
 
+/// Mark the conversion of an operand to the type of its context. If that
+/// context turns out to be an operand of a larger one, the operand itself is
+/// converted again (1800-2017 11.8.2).
+static void set_context_conversion(exprt &expr)
+{
+  expr.set("#verilog_context_conversion", true);
+}
+
+static bool is_context_conversion(const exprt &expr)
+{
+  return expr.get_bool("#verilog_context_conversion");
+}
+
 /*******************************************************************\
 
 Function: verilog_typecheck_exprt::hierarchical_identifier
@@ -844,23 +857,16 @@ void verilog_typecheck_exprt::assignment_conversion(
     // "If needed, extend the size of the right-hand side,
     // performing sign extension if, and only if, the type
     // of the right-hand side is signed.
-    if(
-      (rhs.type().id() == ID_signedbv ||
-       rhs.type().id() == ID_verilog_signedbv) &&
-      (lhs_type.id() == ID_unsignedbv ||
-       lhs_type.id() == ID_verilog_unsignedbv))
-    {
-      // LHS is unsigned, RHS is signed. Must sign-extend.
-      auto new_rhs_type = to_bitvector_type(rhs.type());
-      new_rhs_type.set_width(numeric_cast_v<std::size_t>(lhs_width));
+    //
+    // Only the width of the LHS is part of the context. Its type does not
+    // determine the signedness of the RHS (1800-2017 11.8.1).
+    downwards_type_propagation(
+      rhs,
+      max_type(
+        rhs.type(), signedbv_typet{numeric_cast_v<std::size_t>(lhs_width)}));
 
-      downwards_type_propagation(rhs, new_rhs_type);
-
-      // then cast
-      rhs = typecast_exprt::conditional_cast(rhs, lhs_type);
-    }
-    else
-      downwards_type_propagation(rhs, lhs_type);
+    // then cast
+    rhs = typecast_exprt::conditional_cast(rhs, lhs_type);
   }
   else if(lhs_width == rhs_width)
   {
@@ -1074,6 +1080,12 @@ void verilog_typecheck_exprt::downwards_type_propagation(
   // As an exception, if the result type is real, the operands
   // are just casted.
 
+  // Convert the operand itself, not the result of an earlier conversion to
+  // the type of a smaller context. That one may have extended the sign of an
+  // operand that is now unsigned.
+  if(is_context_conversion(expr))
+    expr = exprt{to_unary_expr(expr).op()};
+
   if(expr.type() == type)
     return;
 
@@ -1164,10 +1176,12 @@ void verilog_typecheck_exprt::downwards_type_propagation(
     // if the propagated type is signed."
     // A typecast from signed to a larger unsigned would sign extend.
     expr = zero_extend_exprt{expr, type};
+    set_context_conversion(expr);
   }
   else
   {
     expr = typecast_exprt{expr, type};
+    set_context_conversion(expr);
   }
 }
 
@@ -1233,7 +1247,7 @@ void verilog_typecheck_exprt::require_vector(exprt &expr)
   {
     // integer is a 32-bit signed integral type (1800-2017 Sec. 6.11).
     // Cast to signedbv{32}.
-    expr = typecast_exprt{std::move(expr), signedbv_typet{32}};
+    downwards_type_propagation(expr, signedbv_typet{32});
   }
   else if(
     expr.type().id() == ID_verilog_unsignedbv ||
