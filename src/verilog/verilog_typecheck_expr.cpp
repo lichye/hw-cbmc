@@ -4185,6 +4185,8 @@ exprt verilog_typecheck_exprt::convert_unary_expr(unary_exprt expr)
     // We generate implict casts during elaboration.
     expr.type() = elaborate_type(expr.type());
     convert_expr(expr.op());
+    // The base type is the context of an enum initializer (1800-2017 6.19).
+    assignment_conversion(expr.op(), enum_decay(expr.type()));
     expr.id(ID_typecast);
   }
   else if(

@@ -68,8 +68,10 @@ void verilog_typecheckt::check_enum_name_value(
     return;
   }
 
+  // The operand of the converted value has the base type already.
   const auto &unconverted_op = to_unary_expr(unconverted).op();
-  const auto &converted_op = to_typecast_expr(converted).op();
+  auto converted_op = unconverted_op;
+  convert_expr(converted_op);
   const auto &base_type = enum_type.base_type();
 
   // Names without value are given the value of the previous name plus one.
