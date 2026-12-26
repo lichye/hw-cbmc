@@ -304,6 +304,7 @@ exprt verilog_typecheck_exprt::convert_binary_sva(binary_exprt expr)
   {
     auto &case_expr = to_sva_case_expr(expr);
     convert_expr(case_expr.case_op());
+    decay_to_vector(case_expr.case_op());
 
     for(auto &case_item : case_expr.case_items())
     {
@@ -311,6 +312,7 @@ exprt verilog_typecheck_exprt::convert_binary_sva(binary_exprt expr)
       for(auto &pattern : case_item.patterns())
       {
         convert_expr(pattern);
+        decay_to_vector(pattern);
         typet t = max_type(pattern.type(), case_expr.case_op().type());
         downwards_type_propagation(pattern, t);
       }
