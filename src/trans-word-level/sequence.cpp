@@ -19,15 +19,6 @@ Author: Daniel Kroening, kroening@kroening.com
 #include "instantiate_word_level.h"
 #include "obligations.h"
 
-// true iff there is a pending match in the given set
-static bool has_pending(const sequence_matchest &matches)
-{
-  for(auto &m : matches)
-    if(m.is_pending())
-      return true;
-  return false;
-}
-
 // condition on counters for ocurrences of non-consecutive repetitions
 exprt sequence_count_condition(
   const sva_sequence_repetition_exprt &expr,
@@ -140,7 +131,7 @@ sequence_matchest instantiate_sequence_rec(
       else if(sva_cycle_delay_expr.is_unbounded()) // ##[from:$] something
       {
         // one beyond the bound
-        t_rhs_to = no_timeframes;
+        t_rhs_to = std::max(t_rhs_from, no_timeframes);
       }
       else // ##[from:to] something
       {
@@ -211,13 +202,16 @@ sequence_matchest instantiate_sequence_rec(
 
     sequence_matchest result;
 
-    exprt::operandst concrete_match_conditions;
-
     for(auto &lhs_match : lhs_matches)
     {
       for(auto &rhs_match : rhs_matches)
       {
-        if(!lhs_match.is_pending() && !rhs_match.is_pending())
+        auto cond = and_exprt{lhs_match.condition(), rhs_match.condition()};
+
+        // A pending match can only have the length of another pending one.
+        if(lhs_match.is_pending() && rhs_match.is_pending())
+          result.push_back(sequence_matcht::pending_match(std::move(cond)));
+        else if(!lhs_match.is_pending() && !rhs_match.is_pending())
         {
           // An empty match has length 0, and a non-empty match ending at
           // time u has length u-t+1.  The end time alone does not tell
@@ -229,9 +223,6 @@ sequence_matchest instantiate_sequence_rec(
           // Same length?
           if(lhs_match.end_time() == rhs_match.end_time())
           {
-            auto cond = and_exprt{lhs_match.condition(), rhs_match.condition()};
-            concrete_match_conditions.push_back(cond);
-
             if(lhs_match.empty_match()) // both are empty
               result.push_back(sequence_matcht::empty_match(t));
             else
@@ -239,17 +230,6 @@ sequence_matchest instantiate_sequence_rec(
           }
         }
       }
-    }
-
-    // If either operand has a pending match, the intersect might
-    // still match beyond the bound. The pending condition is:
-    // no concrete match has fired.
-    if(has_pending(lhs_matches) || has_pending(rhs_matches))
-    {
-      auto no_concrete = concrete_match_conditions.empty()
-                           ? static_cast<exprt>(true_exprt{})
-                           : not_exprt{disjunction(concrete_match_conditions)};
-      result.push_back(sequence_matcht::pending_match(no_concrete));
     }
 
     return result;
@@ -315,16 +295,9 @@ sequence_matchest instantiate_sequence_rec(
 
     for(auto &match : matches)
     {
-      if(match.is_pending())
-      {
-        // Propagate pending status.
-        result.push_back(match);
-        continue;
-      }
-
       // e throughout R is e[*0:$] intersect R (1800-2017 F.3.4.2.4).
       // e[*0] matches the empty word, which does not constrain e.
-      if(match.empty_match())
+      if(!match.is_pending() && match.empty_match())
       {
         result.push_back(match);
         continue;
@@ -332,14 +305,22 @@ sequence_matchest instantiate_sequence_rec(
 
       exprt::operandst conjuncts = {match.condition()};
 
-      for(mp_integer new_t = t; new_t <= match.end_time(); ++new_t)
+      // A pending match covers all times up to the bound.
+      const auto last =
+        match.is_pending() ? no_timeframes - 1 : match.end_time();
+
+      for(mp_integer new_t = t; new_t <= last; ++new_t)
       {
         auto lhs_inst =
           instantiate_state_predicate(throughout.lhs(), new_t, no_timeframes);
         conjuncts.push_back(lhs_inst);
       }
 
-      result.emplace_back(match.end_time(), conjunction(conjuncts));
+      if(match.is_pending())
+        result.push_back(
+          sequence_matcht::pending_match(conjunction(conjuncts)));
+      else
+        result.emplace_back(match.end_time(), conjunction(conjuncts));
     }
 
     return result;
@@ -354,14 +335,14 @@ sequence_matchest instantiate_sequence_rec(
       instantiate_sequence_rec(within_expr.rhs(), t, no_timeframes);
 
     sequence_matchest result;
-    bool has_pending = false;
-    exprt::operandst concrete_match_conditions;
 
     for(auto &match_rhs : matches_rhs)
     {
+      // Only a pending containing interval can extend 'within' beyond the
+      // bound. A pending inner match cannot extend a completed RHS interval.
       if(match_rhs.is_pending())
       {
-        has_pending = true;
+        result.push_back(match_rhs);
         continue;
       }
 
@@ -376,10 +357,7 @@ sequence_matchest instantiate_sequence_rec(
         for(auto &match_lhs : matches_lhs)
         {
           if(match_lhs.empty_match())
-          {
-            concrete_match_conditions.push_back(match_lhs.condition());
             result.push_back(sequence_matcht::empty_match(t));
-          }
         }
 
         continue;
@@ -400,19 +378,10 @@ sequence_matchest instantiate_sequence_rec(
           {
             // return the rhs end_time
             auto cond = and_exprt{match_lhs.condition(), match_rhs.condition()};
-            concrete_match_conditions.push_back(cond);
             result.emplace_back(match_rhs.end_time(), std::move(cond));
           }
         }
       }
-    }
-
-    if(has_pending)
-    {
-      auto no_concrete = concrete_match_conditions.empty()
-                           ? static_cast<exprt>(true_exprt{})
-                           : not_exprt{disjunction(concrete_match_conditions)};
-      result.push_back(sequence_matcht::pending_match(no_concrete));
     }
 
     return result;
@@ -431,16 +400,17 @@ sequence_matchest instantiate_sequence_rec(
       instantiate_sequence_rec(and_expr.rhs(), t, no_timeframes);
 
     sequence_matchest result;
-    exprt::operandst concrete_match_conditions;
 
     for(auto &match_lhs : matches_lhs)
       for(auto &match_rhs : matches_rhs)
       {
-        if(!match_lhs.is_pending() && !match_rhs.is_pending())
+        auto cond = and_exprt{match_lhs.condition(), match_rhs.condition()};
+
+        if(match_lhs.is_pending() || match_rhs.is_pending())
+          result.push_back(sequence_matcht::pending_match(std::move(cond)));
+        else
         {
           auto end_time = std::max(match_lhs.end_time(), match_rhs.end_time());
-          auto cond = and_exprt{match_lhs.condition(), match_rhs.condition()};
-          concrete_match_conditions.push_back(cond);
 
           // The empty match is a prefix of every match.  The conjunction
           // of two empty matches is the empty match; otherwise the
@@ -451,17 +421,6 @@ sequence_matchest instantiate_sequence_rec(
             result.emplace_back(std::move(end_time), std::move(cond));
         }
       }
-
-    // If either operand has a pending match, the 'and' might
-    // still match beyond the bound. The pending condition is:
-    // no concrete match has fired.
-    if(has_pending(matches_lhs) || has_pending(matches_rhs))
-    {
-      auto no_concrete = concrete_match_conditions.empty()
-                           ? static_cast<exprt>(true_exprt{})
-                           : not_exprt{disjunction(concrete_match_conditions)};
-      result.push_back(sequence_matcht::pending_match(no_concrete));
-    }
 
     return result;
   }
@@ -491,10 +450,11 @@ sequence_matchest instantiate_sequence_rec(
     else if(repetition.is_unbounded() && repetition.repetitions_given())
     {
       // op[*from:$] -> op[*from:to]
-      // with to = no_timeframes - t
-      auto to = from_integer(no_timeframes - t, integer_typet{});
+      // where the last repetition is beyond the bound
+      const auto to = std::max(
+        numeric_cast_v<mp_integer>(repetition.from()), no_timeframes - t + 1);
       auto new_repetition = sva_sequence_repetition_star_exprt{
-        repetition.op(), repetition.from(), to};
+        repetition.op(), repetition.from(), from_integer(to, integer_typet{})};
 
       return instantiate_sequence_rec(new_repetition.lower(), t, no_timeframes);
     }
@@ -543,14 +503,19 @@ sequence_matchest instantiate_sequence_rec(
         result.emplace_back(u, count_cond);
     }
 
-    // Weak semantics: the sequence could still complete beyond the
-    // bound. Add a pending match when the count hasn't yet reached
-    // the required minimum.
-    auto min = repetition.is_range()
-                 ? numeric_cast_v<mp_integer>(repetition.from())
-                 : numeric_cast_v<mp_integer>(repetition.repetitions());
-    result.push_back(sequence_matcht::pending_match(binary_relation_exprt{
-      matches, ID_lt, from_integer(min, matches.type())}));
+    // The sequence can still complete beyond the bound, unless there are too
+    // many matches of 'op' already.
+    exprt may_continue = true_exprt{};
+    if(!repetition.is_unbounded())
+    {
+      const auto max = numeric_cast_v<mp_integer>(
+        repetition.is_range() ? repetition.to() : repetition.repetitions());
+      may_continue = binary_relation_exprt{
+        matches,
+        expr.id() == ID_sva_sequence_goto_repetition ? ID_lt : ID_le,
+        from_integer(max, type)};
+    }
+    result.push_back(sequence_matcht::pending_match(std::move(may_continue)));
 
     return result;
   }
