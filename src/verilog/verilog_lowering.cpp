@@ -1961,6 +1961,18 @@ exprt verilog_lowering(exprt expr)
         expr.id(ID_lshr);
     }
 
+    auto make_distance_unsigned = [](exprt &shift)
+    {
+      // The distance is always unsigned (IEEE 1800-2017 11.4.10).
+      auto &distance = to_shift_expr(shift).distance();
+      if(distance.type().id() == ID_signedbv)
+      {
+        distance = typecast_exprt{
+          distance,
+          unsignedbv_typet{to_signedbv_type(distance.type()).get_width()}};
+      }
+    };
+
     if(is_four_valued(expr.type()))
     {
       if(any_aval_bval())
@@ -1971,11 +1983,16 @@ exprt verilog_lowering(exprt expr)
         return aval_bval(to_shift_expr(expr));
       }
       else
-        return two_valued_operator();
+      {
+        auto result = two_valued_operator();
+        make_distance_unsigned(result);
+        return result;
+      }
     }
     else
     {
       coerce_operands();
+      make_distance_unsigned(expr);
       return expr;
     }
   }
