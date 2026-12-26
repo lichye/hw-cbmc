@@ -5326,22 +5326,40 @@ exprt verilog_typecheck_exprt::convert_trinary_expr(ternary_exprt expr)
       expr.type() = expr.op1().type();
     }
 
-    // anything four valued?
-    if(is_four_valued(expr.op0().type()) || is_four_valued(expr.type()))
+    // An x condition may yield x (1800-2017 11.4.11), also for scalars.
+    if(is_four_valued(expr.op0().type()))
     {
-      if(expr.type().id() == ID_signedbv)
+      if(
+        expr.type().id() == ID_verilog_enum &&
+        is_four_valued(enum_decay(expr.type())))
       {
-        expr.type() =
-          verilog_signedbv_typet{to_signedbv_type(expr.type()).get_width()};
+        // The enum's base type is four-valued already; keep the enum type.
       }
-      else if(expr.type().id() == ID_unsignedbv)
+      else
       {
-        expr.type() =
-          verilog_unsignedbv_typet{to_unsignedbv_type(expr.type()).get_width()};
-      }
+        if(expr.type().id() == ID_verilog_enum)
+        {
+          decay_to_vector(expr.op1());
+          decay_to_vector(expr.op2());
+          expr.type() = expr.op1().type();
+        }
 
-      expr.op1() = typecast_exprt::conditional_cast(expr.op1(), expr.type());
-      expr.op2() = typecast_exprt::conditional_cast(expr.op2(), expr.type());
+        if(expr.type().id() == ID_bool)
+          expr.type() = verilog_unsignedbv_typet{1};
+        else if(expr.type().id() == ID_signedbv)
+        {
+          expr.type() =
+            verilog_signedbv_typet{to_signedbv_type(expr.type()).get_width()};
+        }
+        else if(expr.type().id() == ID_unsignedbv)
+        {
+          expr.type() = verilog_unsignedbv_typet{
+            to_unsignedbv_type(expr.type()).get_width()};
+        }
+
+        downwards_type_propagation(expr.op1(), expr.type());
+        downwards_type_propagation(expr.op2(), expr.type());
+      }
     }
 
     return std::move(expr);
