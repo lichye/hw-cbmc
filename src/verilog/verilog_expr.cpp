@@ -524,7 +524,15 @@ exprt verilog_inside_exprt::lower() const
   // operand has x or z. The result of inside is Boolean; x is false.
   auto relation = [this, four_valued](irep_idt id, const exprt &bound) -> exprt
   {
-    binary_relation_exprt result{op(), id, bound};
+    // Scalars: compare them as one-bit vectors.
+    exprt value = op(), rhs = bound;
+    if(value.type().id() == ID_bool)
+    {
+      const unsignedbv_typet bit{1};
+      value = typecast_exprt{std::move(value), bit};
+      rhs = typecast_exprt{std::move(rhs), bit};
+    }
+    binary_relation_exprt result{std::move(value), id, std::move(rhs)};
     if(!four_valued)
       return std::move(result);
     result.type() = verilog_unsignedbv_typet{1};
