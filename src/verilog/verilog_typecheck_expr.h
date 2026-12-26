@@ -305,4 +305,21 @@ bool verilog_typecheck(
   message_handlert &,
   const namespacet &);
 
+/// Mark the body of a let declaration on the value of its symbol
+/// (1800-2017 11.12).
+inline void set_let_body(exprt &value)
+{
+  value.set("#verilog_let_body", true);
+}
+
+inline bool is_let_body(const exprt &value)
+{
+  return value.get_bool("#verilog_let_body");
+}
+
+inline void clear_let_body(exprt &value)
+{
+  value.remove("#verilog_let_body");
+}
+
 #endif
