@@ -2480,10 +2480,6 @@ void verilog_rtl_buildert::assign_to(
   statet &state,
   bool blocking)
 {
-  // Assignments to reals are silently ignored.
-  if(lhs.type().id() == ID_verilog_realtime)
-    return;
-
   if(lhs.id() == ID_concatenation)
   {
     // split it up, from right to left
@@ -4032,10 +4028,6 @@ void verilog_rtl_buildert::build_statement(
         // performed once, before any procedure starts.
         if(declarator.has_value())
         {
-          // Assignments to reals are silently ignored.
-          if(lhs.type().id() == ID_verilog_realtime)
-            continue;
-
           statet init_state;
           write_slice(
             rtl.initial_values[lhs.identifier()],
@@ -4541,10 +4533,6 @@ void verilog_rtl_buildert::build_module_item_decl(
     if(declarator.has_value())
     {
       auto lhs = declarator.symbol_expr();
-
-      // Assignments to reals are silently ignored.
-      if(lhs.type().id() == ID_verilog_realtime)
-        continue;
 
       const symbolt &symbol = ns.lookup(lhs.identifier());
 
